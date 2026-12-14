@@ -1,0 +1,6 @@
+{
+  "name": "DIVISORIQ",
+  "description": "A Ramanujan-Based Intelligent Packaging and Grouping System using Highly Composite Numbers, divisor counting, and dynamic programming partitioning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "seed-137",
+    "timestamp": "2026-12-14T12:24:21.616Z",
+    "type": "batch",
+    "title": "137 Prime Trap Audit",
+    "quantity": 137,
+    "mode": "smart_slack",
+    "slackPercent": 6,
+    "summary": "2 HCN boxes (120 + 24) · 4.86% void · Upgrade target 180 (+43)",
+    "payload": {
+      "quantity": 137,
+      "mode": "smart_slack",
+      "slackPercent": 6
+    }
+  },
+  {
+    "id": "seed-1450",
+    "timestamp": "2026-12-14T12:51:21.616Z",
+    "type": "batch",
+    "title": "1450 Warehouse Order",
+    "quantity": 1450,
+    "mode": "exact",
+    "slackPercent": 6,
+    "summary": "6 HCN boxes vs 15 Base-10 boxes · 60% fewer cartons",
+    "payload": {
+      "quantity": 1450,
+      "mode": "exact",
+      "slackPercent": 6
+    }
+  }
+]
