@@ -8,10 +8,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { distributeMultiSku, type SkuItem } from '../engine/ramanujan';
+import { distributeMultiSku, type CartonSpec, type SkuItem } from '../engine/ramanujan';
 import { InfoTooltip } from './InfoTooltip';
 
 interface Tab2MultiSkuDistributorProps {
+  catalogue: CartonSpec[];
+  itemUnitWeightKg: number | null;
   onSaveRun: (title: string, summary: string, payload: Record<string, unknown>) => void;
   externalPreset?: { id: string; nonce: number } | null;
 }
@@ -26,7 +28,7 @@ interface KitPreset {
 const KIT_PRESETS: KitPreset[] = [
   {
     id: 'school',
-    label: 'School Kit Drive',
+    label: 'School Kit Drive (Sample)',
     destinations: 24,
     skus: [
       { id: 'sk-1', name: 'Ruled Notebooks (Packs)', category: 'Stationery', availableQty: 480 },
@@ -37,7 +39,7 @@ const KIT_PRESETS: KitPreset[] = [
   },
   {
     id: 'relief',
-    label: 'Disaster Relief Aid',
+    label: 'Disaster Relief Aid (Sample)',
     destinations: 12,
     skus: [
       { id: 'dr-1', name: 'Thermal Foil Blankets', category: 'Shelter', availableQty: 311 },
@@ -48,7 +50,7 @@ const KIT_PRESETS: KitPreset[] = [
   },
   {
     id: 'hardware',
-    label: 'Hardware Assembly',
+    label: 'Hardware Assembly (Sample)',
     destinations: 15,
     skus: [
       { id: 'hw-1', name: 'Hex Bolt M8 Packs', category: 'Fasteners', availableQty: 1450 },
@@ -60,6 +62,8 @@ const KIT_PRESETS: KitPreset[] = [
 ];
 
 export function Tab2MultiSkuDistributor({
+  catalogue,
+  itemUnitWeightKg,
   onSaveRun,
   externalPreset,
 }: Tab2MultiSkuDistributorProps) {
@@ -82,8 +86,8 @@ export function Tab2MultiSkuDistributor({
   }, [externalPreset]);
 
   const result = useMemo(
-    () => distributeMultiSku(skus, destinations),
-    [skus, destinations]
+    () => distributeMultiSku(skus, destinations, catalogue, itemUnitWeightKg),
+    [skus, destinations, catalogue, itemUnitWeightKg]
   );
 
   const applyPreset = (preset: KitPreset) => {
@@ -146,7 +150,8 @@ export function Tab2MultiSkuDistributor({
       'Total_Distributed',
       'Leftover',
       'TopUp_Needed',
-      'Per_Dest_HCN_Boxes',
+      'Per_Dest_Divisibility_Score',
+      'Per_Dest_Recommended_Cartons',
     ].join(',');
     const lines = result.rows.map((r) =>
       [
@@ -158,6 +163,7 @@ export function Tab2MultiSkuDistributor({
         r.totalDistributed,
         r.leftover,
         r.topUpNeeded,
+        r.perDestDivisibilityScore,
         `"${r.perDestBoxSummary}"`,
       ].join(',')
     );
@@ -182,13 +188,12 @@ export function Tab2MultiSkuDistributor({
 
   return (
     <div className="space-y-6">
-      {/* Presets & Destination Controls */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex flex-wrap items-end gap-4">
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Distribution Presets
+                Sample Distribution Scenarios (Simulated Data)
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {KIT_PRESETS.map((preset) => (
@@ -216,7 +221,7 @@ export function Tab2MultiSkuDistributor({
                 Destinations (D)
                 <InfoTooltip
                   title="Destinations (D)"
-                  description="Number of schools, relief camps, retail branches, or workstations receiving identical kits. Notice how HCN destination counts (12, 24, 36, 60) align smoothly with standard HCN carton sizes."
+                  description="Number of schools, relief camps, retail branches, or workstations receiving identical per-site kits. Per-site carton packs follow your Shared Carton Catalogue."
                 />
               </label>
               <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-950">
@@ -261,8 +266,8 @@ export function Tab2MultiSkuDistributor({
             >
               <Sparkles className="h-3.5 w-3.5" />
               {result.totalTopUpNeeded === 0
-                ? 'Zero-Waste Achieved'
-                : `Auto-Apply Zero-Waste Top-Up (+${result.totalTopUpNeeded})`}
+                ? 'Zero-Leftover Parity Reached'
+                : `Apply Zero-Leftover Top-Up (+${result.totalTopUpNeeded})`}
             </button>
 
             <button
@@ -297,7 +302,6 @@ export function Tab2MultiSkuDistributor({
         </div>
       </section>
 
-      {/* Summary KPI Strip */}
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -313,13 +317,13 @@ export function Tab2MultiSkuDistributor({
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Fairly Distributed
+            Evenly Allocated
           </span>
           <div className="mt-1 font-display text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
             {result.totalDistributed.toLocaleString()}
           </div>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            {(100 - result.overallWastePercent).toFixed(1)}% utilization across {destinations} sites
+            {(100 - result.overallWastePercent).toFixed(1)}% allocated across {destinations} sites
           </span>
         </div>
 
@@ -337,28 +341,27 @@ export function Tab2MultiSkuDistributor({
             {result.totalLeftover.toLocaleString()}
           </div>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            {result.totalLeftover === 0 ? 'Zero leftover waste' : `${result.overallWastePercent}% unallocated`}
+            {result.totalLeftover === 0 ? 'Zero leftover units' : `${result.overallWastePercent}% unallocated`}
           </span>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Zero-Waste Top-Up
+            Zero-Leftover Top-Up
             <InfoTooltip
-              title="Zero-Waste Top-Up"
-              description="The exact minimal unit addition (D - (Qty mod D)) required to make every SKU divide evenly across all D destinations with 0 stranded inventory."
+              title="Zero-Leftover Top-Up"
+              description="Exact unit addition (D - (Qty mod D)) required so every SKU divides evenly across all D destinations."
             />
           </span>
           <div className="mt-1 font-display text-2xl font-bold tabular-nums text-blue-600 dark:text-blue-400">
             +{result.totalTopUpNeeded.toLocaleString()}
           </div>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            {result.zeroWasteReady ? 'All SKUs evenly aligned' : 'Units to reach 100% parity'}
+            {result.zeroWasteReady ? 'All SKUs evenly aligned' : 'Units to eliminate remainders'}
           </span>
         </div>
       </section>
 
-      {/* Live Multi-SKU Table */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -368,10 +371,10 @@ export function Tab2MultiSkuDistributor({
                 <th className="px-4 py-3">Category</th>
                 <th className="px-4 py-3 text-right">Available Qty</th>
                 <th className="px-4 py-3 text-right">Per Destination</th>
-                <th className="px-4 py-3 text-right">Total Distributed</th>
+                <th className="px-4 py-3 text-right">Total Allocated</th>
                 <th className="px-4 py-3 text-right">Leftover</th>
                 <th className="px-4 py-3 text-right">Top-Up Needed</th>
-                <th className="px-4 py-3">Per-Dest HCN Packing</th>
+                <th className="px-4 py-3">Per-Dest Cartons (Shared Catalogue)</th>
                 <th className="px-4 py-3 text-right">Action</th>
               </tr>
             </thead>
@@ -379,7 +382,7 @@ export function Tab2MultiSkuDistributor({
               {result.rows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                    No SKUs in this distribution manifest. Add a SKU row below or select a preset above.
+                    No SKUs in this distribution manifest. Add a SKU row below or select a sample preset above.
                   </td>
                 </tr>
               ) : (
@@ -469,7 +472,6 @@ export function Tab2MultiSkuDistributor({
           </table>
         </div>
 
-        {/* Add SKU Row Bar */}
         <form
           onSubmit={handleAddSku}
           className="flex flex-wrap items-center gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/60"

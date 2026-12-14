@@ -12,14 +12,21 @@ import {
   parseCsvText,
   processCsvBatch,
   SAMPLE_WAREHOUSE_CSV,
+  type CartonSpec,
   type OptimizationMode,
 } from '../engine/ramanujan';
 
 interface Tab3CsvProcessorProps {
+  catalogue: CartonSpec[];
+  itemUnitWeightKg: number | null;
   onSaveRun: (title: string, summary: string, payload: Record<string, unknown>) => void;
 }
 
-export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
+export function Tab3CsvProcessor({
+  catalogue,
+  itemUnitWeightKg,
+  onSaveRun,
+}: Tab3CsvProcessorProps) {
   const [csvText, setCsvText] = useState<string>(SAMPLE_WAREHOUSE_CSV);
   const [mode, setMode] = useState<OptimizationMode>('smart_slack');
   const [slackPercent, setSlackPercent] = useState<number>(6);
@@ -32,15 +39,15 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
 
   const parsed = useMemo(() => parseCsvText(csvText), [csvText]);
   const processedRows = useMemo(
-    () => processCsvBatch(parsed.items, mode, slackPercent),
-    [parsed.items, mode, slackPercent]
+    () => processCsvBatch(parsed.items, mode, slackPercent, catalogue, itemUnitWeightKg),
+    [parsed.items, mode, slackPercent, catalogue, itemUnitWeightKg]
   );
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return processedRows.filter((row) => {
       if (filterKind === 'primes' && !row.isPrimeTrap) return false;
-      if (filterKind === 'saved' && row.boxesSaved <= 0) return false;
+      if (filterKind === 'saved' && row.boxesDelta <= 0) return false;
       if (!q) return true;
       return (
         row.sku.toLowerCase().includes(q) ||
@@ -52,21 +59,40 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
 
   const totals = useMemo(() => {
     const totalUnits = processedRows.reduce((s, r) => s + r.quantity, 0);
-    const totalHcn = processedRows.reduce((s, r) => s + r.hcnBoxes, 0);
-    const totalBase10 = processedRows.reduce((s, r) => s + r.base10Boxes, 0);
+    const totalRecommended = processedRows.reduce((s, r) => s + r.recommendedBoxes, 0);
+    const totalBaseline = processedRows.reduce((s, r) => s + r.baselineBoxes, 0);
     const primeTraps = processedRows.filter((r) => r.isPrimeTrap).length;
+    const totalUnusedUnits = processedRows.reduce((s, r) => s + r.unusedUnits, 0);
     const avgVoid =
       processedRows.length > 0
         ? (processedRows.reduce((s, r) => s + r.voidPercent, 0) / processedRows.length).toFixed(2)
         : '0.00';
+
+    const allHaveCost =
+      processedRows.length > 0 &&
+      processedRows.every((r) => r.feasible && r.estimatedCostUsd !== null);
+    const allHaveMaterial =
+      processedRows.length > 0 &&
+      processedRows.every((r) => r.feasible && r.estimatedMaterialKg !== null);
+
+    const totalCostUsd = allHaveCost
+      ? Number(processedRows.reduce((s, r) => s + (r.estimatedCostUsd ?? 0), 0).toFixed(2))
+      : null;
+    const totalMaterialKg = allHaveMaterial
+      ? Number(processedRows.reduce((s, r) => s + (r.estimatedMaterialKg ?? 0), 0).toFixed(2))
+      : null;
+
     return {
       skus: processedRows.length,
       totalUnits,
-      totalHcn,
-      totalBase10,
-      boxesSaved: totalBase10 - totalHcn,
+      totalRecommended,
+      totalBaseline,
+      boxesDelta: totalBaseline - totalRecommended,
       primeTraps,
+      totalUnusedUnits,
       avgVoid,
+      totalCostUsd,
+      totalMaterialKg,
     };
   }, [processedRows]);
 
@@ -87,15 +113,19 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
       'Name',
       'Category',
       'Quantity',
-      'Health_Score',
+      'Divisibility_Score',
       'Prime_Trap',
-      'HCN_Boxes',
-      'HCN_Manifest',
-      'Base10_Boxes',
-      'Boxes_Saved',
+      'Recommended_DP_Cartons',
+      'Recommended_Manifest',
+      'Baseline_Greedy_Cartons',
+      'Baseline_Manifest',
+      'Carton_Delta',
+      'Unused_Units',
       'Void_Percent',
       'Avg_Divisor_Flexibility',
-      'Nearest_HCN_Upgrade',
+      'Est_Carton_Cost_USD',
+      'Est_Carton_Material_KG',
+      'Nearest_HCN_Target',
     ].join(',');
     const lines = processedRows.map((r) =>
       [
@@ -103,14 +133,18 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
         `"${r.name.replace(/"/g, '""')}"`,
         `"${r.category.replace(/"/g, '""')}"`,
         r.quantity,
-        r.healthScore,
+        r.divisibilityScore,
         r.isPrimeTrap ? 'YES' : 'NO',
-        r.hcnBoxes,
-        `"${r.boxSummary}"`,
-        r.base10Boxes,
-        r.boxesSaved,
+        r.recommendedBoxes,
+        `"${r.recommendedSummary}"`,
+        r.baselineBoxes,
+        `"${r.baselineSummary}"`,
+        r.boxesDelta,
+        r.unusedUnits,
         r.voidPercent,
         r.avgFlexibility,
+        r.estimatedCostUsd !== null ? r.estimatedCostUsd.toFixed(2) : 'MISSING_COST',
+        r.estimatedMaterialKg !== null ? r.estimatedMaterialKg.toFixed(2) : 'MISSING_WEIGHT',
         r.nearestUpgrade,
       ].join(',')
     );
@@ -128,6 +162,8 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
       generatedAt: new Date().toISOString(),
       mode,
       slackPercent,
+      itemUnitWeightKg,
+      sharedCatalogue: catalogue,
       summary: totals,
       manifest: processedRows,
     };
@@ -143,7 +179,7 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
   const handleSave = () => {
     onSaveRun(
       `CSV Manifest (${totals.skus} SKUs)`,
-      `${totals.totalHcn} HCN cartons vs ${totals.totalBase10} Base-10 · ${totals.boxesSaved} cartons saved`,
+      `${totals.totalRecommended} DP cartons vs ${totals.totalBaseline} Greedy · ${totals.boxesDelta} net diff`,
       { mode, slackPercent, itemCount: totals.skus }
     );
     setSavedToast(true);
@@ -152,10 +188,8 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
 
   return (
     <div className="space-y-6">
-      {/* Upload & Strategy Controls */}
       <section className="no-print rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Drag-and-Drop Zone */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -179,7 +213,7 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
               Drop Warehouse CSV Manifest Here
             </p>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Columns: SKU, Name, Category, Quantity (supports 10–500+ SKUs)
+              Preloaded with a simulated 15-SKU sample · Columns: SKU, Name, Category, Quantity
             </p>
             <div className="mt-3 flex flex-wrap justify-center gap-2">
               <input
@@ -205,7 +239,7 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
                 onClick={() => setCsvText(SAMPLE_WAREHOUSE_CSV)}
                 className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                Load Sample Warehouse CSV
+                Load Simulated Sample CSV
               </button>
               <button
                 type="button"
@@ -217,12 +251,11 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
             </div>
           </div>
 
-          {/* Mode + Export Actions */}
           <div className="flex flex-col justify-between gap-4 lg:col-span-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Batch Partition Strategy
+                  Shared-Catalogue DP Strategy
                 </span>
                 <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
                   <button
@@ -345,7 +378,6 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
         )}
       </section>
 
-      {/* Print Header */}
       <div className="hidden print-only mb-4 border-b border-slate-300 pb-3">
         <h1 className="text-xl font-bold">DIVISORIQ Packing Manifest Report</h1>
         <p className="text-xs text-slate-600">
@@ -354,12 +386,14 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
         </p>
       </div>
 
-      {/* Summary Strip */}
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">SKUs / Units</span>
           <div className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-            {totals.skus} <span className="text-sm font-normal text-slate-400">/ {totals.totalUnits.toLocaleString()}u</span>
+            {totals.skus}{' '}
+            <span className="text-sm font-normal text-slate-400">
+              / {totals.totalUnits.toLocaleString()}u
+            </span>
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -369,29 +403,36 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">HCN Cartons</span>
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Recommended DP</span>
           <div className="mt-1 font-display text-2xl font-bold tabular-nums text-blue-600 dark:text-blue-400">
-            {totals.totalHcn}
+            {totals.totalRecommended}
           </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Baseline Greedy: {totals.totalBaseline}
+          </span>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Base-10 Cartons</span>
-          <div className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-700 dark:text-slate-300">
-            {totals.totalBase10}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Net Boxes Saved</span>
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Net Difference</span>
           <div className="mt-1 font-display text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {totals.boxesSaved >= 0 ? `+${totals.boxesSaved}` : totals.boxesSaved}
+            {totals.boxesDelta > 0 ? `-${totals.boxesDelta}` : totals.boxesDelta}
             <span className="ml-1.5 text-xs font-normal text-slate-500 dark:text-slate-400">
               ({totals.avgVoid}% avg void)
             </span>
           </div>
         </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Est. Cost / Material</span>
+          <div className="mt-1 font-display text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+            {totals.totalCostUsd !== null ? `$${totals.totalCostUsd.toFixed(2)}` : 'Cost missing'}
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {totals.totalMaterialKg !== null
+              ? `${totals.totalMaterialKg.toFixed(2)} kg material`
+              : 'Weight missing in catalogue'}
+          </span>
+        </div>
       </section>
 
-      {/* Filter & Manifest Table */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="relative min-w-[220px] flex-1 max-w-sm">
@@ -409,7 +450,7 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
               [
                 { id: 'all', label: `All (${processedRows.length})` },
                 { id: 'primes', label: `Prime Traps (${totals.primeTraps})` },
-                { id: 'saved', label: 'Box Reduction' },
+                { id: 'saved', label: 'Fewer Cartons vs Greedy' },
               ] as const
             ).map((tab) => (
               <button
@@ -435,13 +476,13 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
                 <th className="px-4 py-3">SKU</th>
                 <th className="px-4 py-3">Product Name</th>
                 <th className="px-4 py-3 text-right">Qty</th>
-                <th className="px-4 py-3 text-right">Health</th>
-                <th className="px-4 py-3">HCN Box Partition</th>
-                <th className="px-4 py-3 text-right">HCN</th>
-                <th className="px-4 py-3 text-right">Base-10</th>
-                <th className="px-4 py-3 text-right">Saved</th>
-                <th className="px-4 py-3 text-right">Void %</th>
-                <th className="px-4 py-3 text-right">HCN Upgrade</th>
+                <th className="px-4 py-3 text-right">Divisibility</th>
+                <th className="px-4 py-3">Recommended DP Plan</th>
+                <th className="px-4 py-3 text-right">DP</th>
+                <th className="px-4 py-3 text-right">Greedy</th>
+                <th className="px-4 py-3 text-right">Diff</th>
+                <th className="px-4 py-3 text-right">Unused</th>
+                <th className="px-4 py-3 text-right">Est. Cost</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -474,38 +515,38 @@ export function Tab3CsvProcessor({ onSaveRun }: Tab3CsvProcessorProps) {
                         className={
                           row.isPrimeTrap
                             ? 'font-semibold text-red-600 dark:text-red-400'
-                            : row.healthScore >= 85
+                            : row.divisibilityScore >= 85
                               ? 'font-semibold text-emerald-600 dark:text-emerald-400'
                               : 'text-slate-700 dark:text-slate-300'
                         }
                       >
-                        {row.healthScore}
+                        {row.divisibilityScore}
                         {row.isPrimeTrap ? ' (Prime)' : ''}
                       </span>
                     </td>
                     <td className="px-4 py-2.5 font-mono text-xs text-slate-800 dark:text-slate-200">
-                      {row.boxSummary}
+                      {row.recommendedSummary}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">
-                      {row.hcnBoxes}
+                      {row.feasible ? row.recommendedBoxes : '—'}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      {row.base10Boxes}
+                      {row.baselineBoxes || '—'}
                     </td>
                     <td
                       className={`px-4 py-2.5 text-right font-mono font-semibold tabular-nums ${
-                        row.boxesSaved > 0
+                        row.boxesDelta > 0
                           ? 'text-emerald-600 dark:text-emerald-400'
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      {row.boxesSaved > 0 ? `-${row.boxesSaved}` : row.boxesSaved}
+                      {row.boxesDelta > 0 ? `-${row.boxesDelta}` : row.boxesDelta}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                      {row.voidPercent}%
+                      {row.unusedUnits}u ({row.voidPercent}%)
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                      {row.nearestUpgrade} (+{row.upgradeDelta})
+                      {row.estimatedCostUsd !== null ? `$${row.estimatedCostUsd.toFixed(2)}` : '—'}
                     </td>
                   </tr>
                 ))

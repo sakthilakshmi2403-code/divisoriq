@@ -10,7 +10,12 @@ import { Tab2MultiSkuDistributor } from './components/Tab2MultiSkuDistributor';
 import { Tab3CsvProcessor } from './components/Tab3CsvProcessor';
 import { Tab4BenchmarkROI } from './components/Tab4BenchmarkROI';
 import { REAL_WORLD_DOMAINS, type RealWorldDomain } from './data/domains';
-import type { HistoryEntry, OptimizationMode } from './engine/ramanujan';
+import {
+  DEFAULT_SHARED_CATALOGUE,
+  type CartonSpec,
+  type HistoryEntry,
+  type OptimizationMode,
+} from './engine/ramanujan';
 import {
   clearAllHistory,
   deleteHistoryEntry,
@@ -25,11 +30,11 @@ const TABS: { id: TabId; label: string; shortLabel: string }[] = [
   { id: 'optimizer', label: 'Batch & Box Optimizer', shortLabel: 'Batch Optimizer' },
   { id: 'distributor', label: 'Multi-SKU Kit Distributor', shortLabel: 'Kit Distributor' },
   { id: 'csv', label: 'Bulk CSV Processor', shortLabel: 'CSV Processor' },
-  { id: 'benchmark', label: 'Benchmark & ROI', shortLabel: 'Benchmark & ROI' },
+  { id: 'benchmark', label: 'Benchmark & Estimates', shortLabel: 'Benchmark & Estimates' },
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [activeTab, setActiveTab] = useState<TabId>('optimizer');
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       return document.documentElement.classList.contains('dark');
@@ -41,6 +46,10 @@ export default function App() {
   const [quantity, setQuantity] = useState<number>(137);
   const [mode, setMode] = useState<OptimizationMode>('smart_slack');
   const [slackPercent, setSlackPercent] = useState<number>(6);
+  const [catalogue, setCatalogue] = useState<CartonSpec[]>(() =>
+    DEFAULT_SHARED_CATALOGUE.map((c) => ({ ...c }))
+  );
+  const [itemUnitWeightKg, setItemUnitWeightKg] = useState<number | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activeDomain, setActiveDomain] = useState<RealWorldDomain | null>(null);
@@ -75,7 +84,7 @@ export default function App() {
       mode,
       slackPercent,
       summary,
-      payload: { quantity, mode, slackPercent },
+      payload: { quantity, mode, slackPercent, itemUnitWeightKg },
     });
     setHistory(updated);
   };
@@ -130,28 +139,27 @@ export default function App() {
 
   const handleOpenRealWorldSetupForQty = (qty: number) => {
     if (qty === 137) {
-      setActiveDomain(REAL_WORLD_DOMAINS[4]); // Disaster Relief
+      setActiveDomain(REAL_WORLD_DOMAINS[4]);
     } else if (qty <= 72) {
-      setActiveDomain(REAL_WORLD_DOMAINS[1]); // Retail Packaging
+      setActiveDomain(REAL_WORLD_DOMAINS[1]);
     } else if (qty <= 300) {
-      setActiveDomain(REAL_WORLD_DOMAINS[3]); // Manufacturing Batches
+      setActiveDomain(REAL_WORLD_DOMAINS[3]);
     } else if (qty >= 1000) {
-      setActiveDomain(REAL_WORLD_DOMAINS[0]); // Warehouse Pallets
+      setActiveDomain(REAL_WORLD_DOMAINS[0]);
     } else {
-      setActiveDomain(REAL_WORLD_DOMAINS[2]); // School Kit Drives
+      setActiveDomain(REAL_WORLD_DOMAINS[2]);
     }
   };
 
   return (
     <div className="ambient-mesh min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
-      {/* Top Bar Contract: Brand wordmark — 5 Navigation Links — Theme Toggle */}
       <header className="no-print sticky top-0 z-40 border-b border-slate-200/80 bg-white/80 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/80">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('overview');
+              setActiveTab('optimizer');
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 dark:text-white"
           >
@@ -204,9 +212,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Workspace */}
       <main id="top" className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
-        {/* Hero Header & Workspace Toolbar */}
         <div className="no-print mb-6 flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-5 dark:border-slate-800/80">
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
             <div className="max-w-3xl">
@@ -214,10 +220,10 @@ export default function App() {
                 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white"
                 style={{ textWrap: 'balance' }}
               >
-                Ramanujan-Based Intelligent Packaging &amp; Grouping System
+                Ramanujan-Based Batch Grouping &amp; Carton Comparison Tool
               </h1>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                Eliminate manual repacking and wasted carton volume using Srinivasa Ramanujan&apos;s 1915 Highly Composite Numbers, prime factorization, and Dynamic Programming partitioning.
+                Audit order divisibility using Highly Composite Numbers and compare Greedy vs. Dynamic Programming carton plans using your shared carton catalogue.
               </p>
             </div>
 
@@ -233,7 +239,42 @@ export default function App() {
             </div>
           </div>
 
-          {/* 5-Module Switcher */}
+          {/* 4-Step Beginner Workflow Guide */}
+          <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('optimizer')}
+              className="rounded-lg border border-slate-200/80 bg-white/75 px-3 py-2 text-left transition-colors hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-cyan-600"
+            >
+              <span className="font-mono font-bold text-indigo-600 dark:text-cyan-400">Step 1</span>
+              <div className="font-semibold text-slate-900 dark:text-white">Enter Order &amp; Catalogue</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('optimizer')}
+              className="rounded-lg border border-slate-200/80 bg-white/75 px-3 py-2 text-left transition-colors hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-cyan-600"
+            >
+              <span className="font-mono font-bold text-indigo-600 dark:text-cyan-400">Step 2</span>
+              <div className="font-semibold text-slate-900 dark:text-white">Compare Baseline vs. DP</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('overview')}
+              className="rounded-lg border border-slate-200/80 bg-white/75 px-3 py-2 text-left transition-colors hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-cyan-600"
+            >
+              <span className="font-mono font-bold text-indigo-600 dark:text-cyan-400">Step 3</span>
+              <div className="font-semibold text-slate-900 dark:text-white">Inspect Divisibility Math</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('csv')}
+              className="rounded-lg border border-slate-200/80 bg-white/75 px-3 py-2 text-left transition-colors hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-cyan-600"
+            >
+              <span className="font-mono font-bold text-indigo-600 dark:text-cyan-400">Step 4</span>
+              <div className="font-semibold text-slate-900 dark:text-white">Export Packing Manifest</div>
+            </button>
+          </div>
+
           <div
             role="tablist"
             aria-label="Workspace modules"
@@ -261,10 +302,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Featured Animated Impact Display */}
-        <ImpactStrip quantity={quantity} mode={mode} slackPercent={slackPercent} />
+        <ImpactStrip
+          quantity={quantity}
+          mode={mode}
+          slackPercent={slackPercent}
+          catalogue={catalogue}
+          itemUnitWeightKg={itemUnitWeightKg}
+        />
 
-        {/* Active Module Content */}
         <motion.div
           key={activeTab}
           initial={{ opacity: 0, y: 6 }}
@@ -289,6 +334,10 @@ export default function App() {
               onModeChange={setMode}
               slackPercent={slackPercent}
               onSlackPercentChange={setSlackPercent}
+              catalogue={catalogue}
+              onCatalogueChange={setCatalogue}
+              itemUnitWeightKg={itemUnitWeightKg}
+              onItemUnitWeightChange={setItemUnitWeightKg}
               onSaveRun={handleSaveBatchRun}
               onOpenRealWorldSetup={handleOpenRealWorldSetupForQty}
             />
@@ -296,6 +345,8 @@ export default function App() {
 
           {activeTab === 'distributor' && (
             <Tab2MultiSkuDistributor
+              catalogue={catalogue}
+              itemUnitWeightKg={itemUnitWeightKg}
               onSaveRun={(title, summary, payload) =>
                 handleSaveGenericRun('kits', title, summary, payload)
               }
@@ -305,17 +356,24 @@ export default function App() {
 
           {activeTab === 'csv' && (
             <Tab3CsvProcessor
+              catalogue={catalogue}
+              itemUnitWeightKg={itemUnitWeightKg}
               onSaveRun={(title, summary, payload) =>
                 handleSaveGenericRun('csv', title, summary, payload)
               }
             />
           )}
 
-          {activeTab === 'benchmark' && <Tab4BenchmarkROI isDark={isDark} />}
+          {activeTab === 'benchmark' && (
+            <Tab4BenchmarkROI
+              isDark={isDark}
+              catalogue={catalogue}
+              itemUnitWeightKg={itemUnitWeightKg}
+            />
+          )}
         </motion.div>
       </main>
 
-      {/* Slide-Over Modals & Drawers */}
       <DomainSetupDrawer
         domain={activeDomain}
         onClose={() => setActiveDomain(null)}

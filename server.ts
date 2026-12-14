@@ -3,12 +3,18 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
+  DEFAULT_SHARED_CATALOGUE,
   distributeMultiSku,
   optimizeOrder,
   processCsvBatch,
   runBenchmarkSuite,
 } from './src/engine/ramanujan.ts';
-import type { HistoryEntry, OptimizationMode, SkuItem } from './src/engine/ramanujan.ts';
+import type {
+  CartonSpec,
+  HistoryEntry,
+  OptimizationMode,
+  SkuItem,
+} from './src/engine/ramanujan.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,22 +32,22 @@ function ensureDataFile(): void {
         id: 'seed-137',
         timestamp: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
         type: 'batch',
-        title: '137 Prime Trap Audit',
+        title: '137 Prime Trap Sample',
         quantity: 137,
         mode: 'smart_slack',
         slackPercent: 6,
-        summary: '2 HCN boxes (120 + 24) · 4.86% void · Upgrade target 180 (+43)',
+        summary: 'Recommended DP+HCN (2 cartons: 1×120 + 1×24, 7 unused slots) vs Baseline Greedy (4 cartons)',
         payload: { quantity: 137, mode: 'smart_slack', slackPercent: 6 },
       },
       {
         id: 'seed-1450',
         timestamp: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
         type: 'batch',
-        title: '1450 Warehouse Order',
+        title: '1450 Warehouse Order Sample',
         quantity: 1450,
         mode: 'exact',
         slackPercent: 6,
-        summary: '6 HCN boxes vs 15 Base-10 boxes · 60% fewer cartons',
+        summary: 'Exact grouping on shared 1–120u catalogue · 13 cartons (12×120 + 1×10)',
         payload: { quantity: 1450, mode: 'exact', slackPercent: 6 },
       },
     ];
@@ -65,6 +71,19 @@ function writeHistory(entries: HistoryEntry[]): void {
   fs.writeFileSync(HISTORY_FILE, JSON.stringify(entries.slice(0, 100), null, 2), 'utf-8');
 }
 
+function parseCatalogue(raw: unknown): CartonSpec[] {
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw as CartonSpec[];
+  }
+  return DEFAULT_SHARED_CATALOGUE;
+}
+
+function parseUnitWeight(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -74,11 +93,20 @@ async function startServer(): Promise<void> {
       const quantity = Number(req.body?.quantity);
       const mode: OptimizationMode = req.body?.mode === 'smart_slack' ? 'smart_slack' : 'exact';
       const slackPercent = Number(req.body?.slackPercent ?? 6);
+      const catalogue = parseCatalogue(req.body?.catalogue);
+      const itemUnitWeightKg = parseUnitWeight(req.body?.itemUnitWeightKg);
+
       if (!Number.isFinite(quantity) || quantity <= 0) {
         res.status(400).json({ error: 'Quantity must be a positive number.' });
         return;
       }
-      const result = optimizeOrder(quantity, mode, Number.isFinite(slackPercent) ? slackPercent : 6);
+      const result = optimizeOrder(
+        quantity,
+        mode,
+        Number.isFinite(slackPercent) ? slackPercent : 6,
+        catalogue,
+        itemUnitWeightKg
+      );
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Optimization failed' });
@@ -89,11 +117,14 @@ async function startServer(): Promise<void> {
     try {
       const destinations = Number(req.body?.destinations ?? 1);
       const skus: SkuItem[] = Array.isArray(req.body?.skus) ? req.body.skus : [];
+      const catalogue = parseCatalogue(req.body?.catalogue);
+      const itemUnitWeightKg = parseUnitWeight(req.body?.itemUnitWeightKg);
+
       if (!Number.isFinite(destinations) || destinations <= 0) {
         res.status(400).json({ error: 'Destinations must be a positive integer.' });
         return;
       }
-      const result = distributeMultiSku(skus, destinations);
+      const result = distributeMultiSku(skus, destinations, catalogue, itemUnitWeightKg);
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Distribution failed' });
@@ -105,7 +136,16 @@ async function startServer(): Promise<void> {
       const items = Array.isArray(req.body?.items) ? req.body.items : [];
       const mode: OptimizationMode = req.body?.mode === 'exact' ? 'exact' : 'smart_slack';
       const slackPercent = Number(req.body?.slackPercent ?? 6);
-      const rows = processCsvBatch(items, mode, Number.isFinite(slackPercent) ? slackPercent : 6);
+      const catalogue = parseCatalogue(req.body?.catalogue);
+      const itemUnitWeightKg = parseUnitWeight(req.body?.itemUnitWeightKg);
+
+      const rows = processCsvBatch(
+        items,
+        mode,
+        Number.isFinite(slackPercent) ? slackPercent : 6,
+        catalogue,
+        itemUnitWeightKg
+      );
       res.json({ rows });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'CSV batch processing failed' });
@@ -119,7 +159,16 @@ async function startServer(): Promise<void> {
         : [60, 137, 250, 487, 997, 1450];
       const mode: OptimizationMode = req.body?.mode === 'exact' ? 'exact' : 'smart_slack';
       const slackPercent = Number(req.body?.slackPercent ?? 6);
-      const points = runBenchmarkSuite(quantities, mode, Number.isFinite(slackPercent) ? slackPercent : 6);
+      const catalogue = parseCatalogue(req.body?.catalogue);
+      const itemUnitWeightKg = parseUnitWeight(req.body?.itemUnitWeightKg);
+
+      const points = runBenchmarkSuite(
+        quantities,
+        mode,
+        Number.isFinite(slackPercent) ? slackPercent : 6,
+        catalogue,
+        itemUnitWeightKg
+      );
       res.json({ points });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Benchmark failed' });

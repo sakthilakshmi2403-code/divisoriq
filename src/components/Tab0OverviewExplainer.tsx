@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   Eye,
   Sparkles,
@@ -56,12 +57,12 @@ function SplitVisualGrid({
         {remainder === 0 ? (
           <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 className="h-3.5 w-3.5" />
-            Zero Repack
+            Even Split
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
             <AlertTriangle className="h-3.5 w-3.5" />
-            {remainder} Stranded
+            {remainder} Unassigned
           </span>
         )}
       </div>
@@ -101,12 +102,10 @@ export function Tab0OverviewExplainer({
   onSendToOptimizer,
   onSelectDomain,
 }: Tab0OverviewExplainerProps) {
-  // Interactive Side-by-Side Comparison State
   const [standardNum, setStandardNum] = useState<number>(50);
   const [hcnNum, setHcnNum] = useState<number>(60);
   const [activeDivisor, setActiveDivisor] = useState<number>(4);
 
-  // Interactive Prime-Exponent Builder State
   const [exp2, setExp2] = useState<number>(2);
   const [exp3, setExp3] = useState<number>(1);
   const [exp5, setExp5] = useState<number>(1);
@@ -138,7 +137,7 @@ export function Tab0OverviewExplainer({
       formula,
       followsRule,
       isExactHcn: analysis.isHCN,
-      healthScore: analysis.healthScore,
+      divisibilityScore: analysis.divisibilityScore,
       divisors: analysis.divisors,
     };
   }, [exp2, exp3, exp5, exp7]);
@@ -162,6 +161,48 @@ export function Tab0OverviewExplainer({
 
   return (
     <div className="space-y-8">
+      {/* Beginner Plain-English Glossary */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white/85 p-5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80">
+        <div className="flex items-center gap-2 text-xs font-semibold text-indigo-600 dark:text-cyan-400">
+          <BookOpen className="h-4 w-4" />
+          Plain-English Guide to the Terms Used Here
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Highly Composite Number (HCN)
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              A whole number (like 12, 24, 60, or 120) with more exact divisors than any smaller positive number, making it easy to split evenly.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Divisor Count d(N)
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              The exact count of equal sub-group sizes a batch N can divide into without leftovers. A prime number has d(N) = 2 (a Prime Trap).
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Divisibility Score (0–100)
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Compares d(N) to the best HCN ≤ N. It measures mathematical grouping flexibility—not physical carton strength or real-world fit.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Smart Slack
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Permits a small percentage of unused carton slots so DP can avoid tiny 1-unit cartons. Both Baseline and Recommended share the same carton catalogue.
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* Section 1: Interactive Side-by-Side Comparison (50 vs 60) */}
       <section className="rounded-2xl border border-slate-200/80 bg-white/85 p-6 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80">
         <div className="flex flex-col justify-between gap-4 border-b border-slate-200/70 pb-5 lg:flex-row lg:items-center dark:border-slate-800">
@@ -170,10 +211,10 @@ export function Tab0OverviewExplainer({
               Interactive Visual Proof
             </span>
             <h2 className="mt-0.5 font-display text-xl font-bold text-slate-900 dark:text-white">
-              Why 60 Beats 50: How Highly Composite Numbers Eliminate Repacking
+              Sub-Group Splitting: 50 vs. 60 Units
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Click any team/destination split button below to see both batches split in real time. Notice how standard round numbers trap stranded items in red while Ramanujan HCNs divide cleanly.
+              Click a split divisor below to compare how equal sub-grouping behaves mathematically. High divisor count improves downstream equal splits, though physical carton sizing still depends on your actual carton catalogue.
             </p>
           </div>
 
@@ -207,14 +248,14 @@ export function Tab0OverviewExplainer({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  Legacy Round Box
+                  Legacy Round Quantity
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                     {standardNum} Units
                   </span>
                   <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                    d({standardNum}) = {stdAnalysis.divisorCount} divisors · Score {stdAnalysis.healthScore}/100
+                    d({standardNum}) = {stdAnalysis.divisorCount} divisors · Divisibility {stdAnalysis.divisibilityScore}/100
                   </span>
                 </div>
               </div>
@@ -245,7 +286,7 @@ export function Tab0OverviewExplainer({
                 onClick={() => onSendToOptimizer(standardNum)}
                 className="font-semibold text-indigo-600 hover:underline dark:text-cyan-400"
               >
-                Audit {standardNum} in Optimizer →
+                Test {standardNum} in Optimizer →
               </button>
             </div>
           </div>
@@ -255,14 +296,14 @@ export function Tab0OverviewExplainer({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  Ramanujan Highly Composite Box
+                  Ramanujan Highly Composite Quantity
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                     {hcnNum} Units
                   </span>
                   <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
-                    d({hcnNum}) = {hcnAnalysis.divisorCount} divisors · Score {hcnAnalysis.healthScore}/100
+                    d({hcnNum}) = {hcnAnalysis.divisorCount} divisors · Divisibility {hcnAnalysis.divisibilityScore}/100
                   </span>
                 </div>
               </div>
@@ -313,7 +354,7 @@ export function Tab0OverviewExplainer({
                   Build Your Own Highly Composite Number
                   <InfoTooltip
                     title="Ramanujan's 1915 Exponent Theorem"
-                    description="Every Highly Composite Number uses consecutive primes starting at 2 (2, 3, 5, 7...) with non-increasing exponents (a₁ ≥ a₂ ≥ a₃ ≥ a₄). Try breaking that order to see divisor density drop."
+                    description="Every Highly Composite Number uses consecutive primes starting at 2 (2, 3, 5, 7...) with non-increasing exponents (a₁ ≥ a₂ ≥ a₃ ≥ a₄). Breaking that order reduces divisor density."
                   />
                 </h2>
               </div>
@@ -443,7 +484,6 @@ export function Tab0OverviewExplainer({
             </div>
           </div>
 
-          {/* Live Formula Output */}
           <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/80 p-5 lg:col-span-5 dark:border-slate-800 dark:bg-slate-950/75">
             <div>
               <div className="flex items-center justify-between text-xs">
@@ -477,7 +517,7 @@ export function Tab0OverviewExplainer({
               </div>
 
               <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs dark:border-slate-800 dark:bg-slate-900">
-                <div className="text-slate-500 dark:text-slate-400">Divisor Formula:</div>
+                <div className="text-slate-500 dark:text-slate-400">Divisor Formula (Divisibility {builderStats.divisibilityScore}/100):</div>
                 <div className="mt-1 font-semibold text-slate-900 dark:text-white">
                   d({builderStats.value.toLocaleString()}) = ({exp2}+1)({exp3}+1)({exp5}+1)({exp7}+1) ={' '}
                   <span className="text-emerald-600 dark:text-emerald-400">
@@ -507,15 +547,15 @@ export function Tab0OverviewExplainer({
         </div>
       </section>
 
-      {/* Section 3: Clickable Real-World Use-Case Bento Gallery */}
+      {/* Section 3: Clickable Simulated Real-World Scenario Gallery */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <span className="text-xs font-semibold text-indigo-600 dark:text-cyan-400">
-              Real-World Deployments
+              Simulated Sample Scenarios
             </span>
             <h2 className="mt-0.5 font-display text-xl font-bold text-slate-900 dark:text-white">
-              Click Any Industry Setup to Inspect Box Dimensions &amp; Packing Protocol
+              Explore Domain Scenarios &amp; Theoretical Unit Grids
             </h2>
           </div>
         </div>
@@ -576,7 +616,7 @@ export function Tab0OverviewExplainer({
                   </span>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 group-hover:underline dark:text-cyan-400">
                     <Eye className="h-3.5 w-3.5" />
-                    View Setup
+                    Inspect Sample
                   </span>
                 </div>
               </div>
@@ -590,10 +630,10 @@ export function Tab0OverviewExplainer({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Ramanujan HCN Carton Ladder (1 – 720)
+              Ramanujan HCN Reference Ladder (1 – 720)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Click any Highly Composite Number below to load it directly into the Batch &amp; Box Optimizer.
+              Click any Highly Composite Number below to test that unit quantity in the Batch &amp; Box Optimizer.
             </p>
           </div>
         </div>

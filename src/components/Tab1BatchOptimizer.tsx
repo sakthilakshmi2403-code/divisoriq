@@ -6,7 +6,9 @@ import {
   Check,
   Eye,
   Grid2x2,
+  Info,
   Layers,
+  Scale,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -15,8 +17,10 @@ import {
   formatBoxSummary,
   optimizeOrder,
   type BoxInstance,
+  type CartonSpec,
   type OptimizationMode,
 } from '../engine/ramanujan';
+import { CartonCatalogueEditor } from './CartonCatalogueEditor';
 import { InfoTooltip } from './InfoTooltip';
 
 interface Tab1BatchOptimizerProps {
@@ -26,12 +30,17 @@ interface Tab1BatchOptimizerProps {
   onModeChange: (mode: OptimizationMode) => void;
   slackPercent: number;
   onSlackPercentChange: (pct: number) => void;
+  catalogue: CartonSpec[];
+  onCatalogueChange: (next: CartonSpec[]) => void;
+  itemUnitWeightKg: number | null;
+  onItemUnitWeightChange: (weight: number | null) => void;
   onSaveRun: (title: string, summary: string) => void;
   onOpenRealWorldSetup: (qty: number) => void;
 }
 
 const PRESETS = [
   { label: '137 Prime Trap', qty: 137 },
+  { label: '48 Split Test', qty: 48 },
   { label: '60 Pure HCN', qty: 60 },
   { label: '250 Factory Batch', qty: 250 },
   { label: '1450 Warehouse Order', qty: 1450 },
@@ -67,17 +76,13 @@ function CuboidSvg({
   const dx = d * 0.72;
   const dy = d * 0.45;
 
-  // Front face
   const f1 = `${ox},${oy}`;
   const f2 = `${ox + w},${oy}`;
   const f3 = `${ox + w},${oy - h}`;
   const f4 = `${ox},${oy - h}`;
 
-  // Top face
   const t3 = `${ox + w + dx},${oy - h - dy}`;
   const t4 = `${ox + dx},${oy - h - dy}`;
-
-  // Side face
   const s2 = `${ox + w + dx},${oy - dy}`;
 
   const filledH = h * Math.max(0, Math.min(1, fillRatio));
@@ -87,7 +92,6 @@ function CuboidSvg({
 
   return (
     <svg viewBox="0 0 160 120" className="h-28 w-full max-w-[160px]" aria-hidden="true">
-      {/* Filled volume */}
       <polygon
         points={`${f1} ${f2} ${ff3} ${ff4}`}
         className="fill-blue-600/85 dark:fill-blue-500/85"
@@ -96,7 +100,6 @@ function CuboidSvg({
         points={`${f2} ${s2} ${fs3} ${ff3}`}
         className="fill-blue-700/85 dark:fill-blue-600/85"
       />
-      {/* Top unfilled cap if slack exists */}
       {fillRatio < 0.999 && (
         <polygon
           points={`${ff4} ${ff3} ${f3} ${f4}`}
@@ -108,7 +111,6 @@ function CuboidSvg({
         className="fill-blue-400/35 stroke-slate-400 dark:fill-blue-400/25 dark:stroke-slate-500"
         strokeWidth="1"
       />
-      {/* Wireframe edges */}
       <polygon
         points={`${f1} ${f2} ${f3} ${f4}`}
         fill="none"
@@ -140,6 +142,10 @@ export function Tab1BatchOptimizer({
   onModeChange,
   slackPercent,
   onSlackPercentChange,
+  catalogue,
+  onCatalogueChange,
+  itemUnitWeightKg,
+  onItemUnitWeightChange,
   onSaveRun,
   onOpenRealWorldSetup,
 }: Tab1BatchOptimizerProps) {
@@ -149,27 +155,33 @@ export function Tab1BatchOptimizer({
   const [activeSplitGroup, setActiveSplitGroup] = useState<number | null>(null);
   const [savedFeedback, setSavedFeedback] = useState(false);
 
-  // Sync raw input if parent updates quantity externally (e.g. Load History or Apply Upgrade)
   const effectiveDisplayQty = Number(rawInput) === quantity ? rawInput : String(quantity);
 
   const result = useMemo(
-    () => optimizeOrder(quantity, mode, slackPercent),
-    [quantity, mode, slackPercent]
+    () => optimizeOrder(quantity, mode, slackPercent, catalogue, itemUnitWeightKg),
+    [quantity, mode, slackPercent, catalogue, itemUnitWeightKg]
   );
 
-  const { analysis, hcnPlan, base10Plan, savings } = result;
+  const {
+    analysis,
+    effectiveCatalogue,
+    excludedCartons,
+    baselinePlan,
+    recommendedPlan,
+    comparison,
+  } = result;
 
-  // Group identical full boxes if box count > 18 so huge quantities remain fast & crisp
   const displayBoxes = useMemo(() => {
-    if (hcnPlan.boxes.length <= 18) {
-      return hcnPlan.boxes.map((b) => ({ box: b, repeatCount: 1 }));
+    if (recommendedPlan.boxes.length <= 18) {
+      return recommendedPlan.boxes.map((b) => ({ box: b, repeatCount: 1 }));
     }
     const grouped: { box: BoxInstance; repeatCount: number }[] = [];
-    for (const b of hcnPlan.boxes) {
+    for (const b of recommendedPlan.boxes) {
       const last = grouped[grouped.length - 1];
       if (
         last &&
-        last.box.capacity === b.capacity &&
+        last.box.cartonName === b.cartonName &&
+        last.box.effectiveCapacity === b.effectiveCapacity &&
         last.box.filled === b.filled &&
         last.box.slack === b.slack
       ) {
@@ -179,12 +191,16 @@ export function Tab1BatchOptimizer({
       }
     }
     return grouped;
-  }, [hcnPlan.boxes]);
+  }, [recommendedPlan.boxes]);
 
   const selectedBox = useMemo(() => {
-    if (!selectedBoxId) return hcnPlan.boxes[0] ?? null;
-    return hcnPlan.boxes.find((b) => b.id === selectedBoxId) ?? hcnPlan.boxes[0] ?? null;
-  }, [hcnPlan.boxes, selectedBoxId]);
+    if (!selectedBoxId) return recommendedPlan.boxes[0] ?? null;
+    return (
+      recommendedPlan.boxes.find((b) => b.id === selectedBoxId) ??
+      recommendedPlan.boxes[0] ??
+      null
+    );
+  }, [recommendedPlan.boxes, selectedBoxId]);
 
   const handleQtyInput = (val: string) => {
     setRawInput(val);
@@ -203,29 +219,29 @@ export function Tab1BatchOptimizer({
   };
 
   const handleSave = () => {
-    const summary = `${hcnPlan.totalBoxes} HCN boxes (${formatBoxSummary(hcnPlan)}) vs ${base10Plan.totalBoxes} Base-10 · ${hcnPlan.voidPercent}% void`;
+    const summary = recommendedPlan.feasible
+      ? `${recommendedPlan.totalBoxes} DP cartons (${formatBoxSummary(recommendedPlan)}) vs ${baselinePlan.totalBoxes} Greedy · ${recommendedPlan.slackUnits}u unused`
+      : 'Plan infeasible under current carton catalogue';
     onSaveRun(`Order ${analysis.quantity} Units`, summary);
     setSavedFeedback(true);
     setTimeout(() => setSavedFeedback(false), 1800);
   };
 
-  const healthColorClass =
-    analysis.isPrimeTrap
-      ? 'text-red-600 dark:text-red-400'
-      : analysis.healthScore >= 85
-        ? 'text-emerald-600 dark:text-emerald-400'
-        : analysis.healthScore >= 50
-          ? 'text-blue-600 dark:text-blue-400'
-          : 'text-amber-600 dark:text-amber-400';
+  const scoreColorClass = analysis.isPrimeTrap
+    ? 'text-red-600 dark:text-red-400'
+    : analysis.divisibilityScore >= 85
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : analysis.divisibilityScore >= 50
+        ? 'text-blue-600 dark:text-blue-400'
+        : 'text-amber-600 dark:text-amber-400';
 
-  const healthBarClass =
-    analysis.isPrimeTrap
-      ? 'bg-red-600 dark:bg-red-500'
-      : analysis.healthScore >= 85
-        ? 'bg-emerald-600 dark:bg-emerald-500'
-        : analysis.healthScore >= 50
-          ? 'bg-blue-600 dark:bg-blue-500'
-          : 'bg-amber-600 dark:bg-amber-500';
+  const scoreBarClass = analysis.isPrimeTrap
+    ? 'bg-red-600 dark:bg-red-500'
+    : analysis.divisibilityScore >= 85
+      ? 'bg-emerald-600 dark:bg-emerald-500'
+      : analysis.divisibilityScore >= 50
+        ? 'bg-blue-600 dark:bg-blue-500'
+        : 'bg-amber-600 dark:bg-amber-500';
 
   return (
     <div className="space-y-6">
@@ -241,7 +257,7 @@ export function Tab1BatchOptimizer({
                 Order Quantity (Units)
                 <InfoTooltip
                   title="Order Quantity"
-                  description="Enter any positive integer order size up to 1,000,000 units. DIVISORIQ evaluates its divisor flexibility and partitions it into standardized Highly Composite Number (HCN) boxes."
+                  description="Enter any positive integer up to 1,000,000 units. Both Baseline (Greedy) and Recommended (DP) plans will pack this exact order using the Shared Carton Catalogue."
                 />
               </label>
               <input
@@ -262,7 +278,7 @@ export function Tab1BatchOptimizer({
 
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Quick Presets
+                Sample Quantities
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {PRESETS.map((preset) => {
@@ -293,10 +309,10 @@ export function Tab1BatchOptimizer({
           <div className="flex flex-wrap items-end gap-4">
             <div>
               <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Partitioning Mode
+                DP Partitioning Mode
                 <InfoTooltip
                   title="Exact vs. Smart Slack"
-                  description="Zero-Leftover (Exact) packs the exact order count with 0 empty slots. Min-Box (Smart Slack) allows a small void tolerance to snap awkward remainders into larger HCN boxes, eliminating tiny 1-unit or 2-unit boxes."
+                  description="Zero-Leftover (Exact) requires total carton capacity = N with 0 unused unit slots. Smart Slack searches [N .. N + slack%] to reduce carton count and avoid tiny (<6u) packs."
                 />
               </span>
               <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
@@ -352,7 +368,7 @@ export function Tab1BatchOptimizer({
               className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-950/40 dark:text-cyan-300 dark:hover:bg-indigo-900/50"
             >
               <Eye className="h-3.5 w-3.5" />
-              View Real-World Setup
+              View Sample Setup
             </button>
 
             <button
@@ -375,7 +391,6 @@ export function Tab1BatchOptimizer({
           </div>
         </div>
 
-        {/* Prime Trap Alert */}
         {analysis.isPrimeTrap && (
           <div className="mt-4 flex flex-col justify-between gap-3 rounded-lg border border-red-200 bg-red-50/70 px-4 py-3 text-sm sm:flex-row sm:items-center dark:border-red-900/60 dark:bg-red-950/30">
             <div className="flex items-start gap-2.5 text-red-800 dark:text-red-200">
@@ -383,9 +398,8 @@ export function Tab1BatchOptimizer({
               <div>
                 <span className="font-semibold">Prime Trap Detected ({analysis.quantity}):</span>{' '}
                 <span>
-                  This batch is prime with d({analysis.quantity}) = 2 divisors (1 and{' '}
-                  {analysis.quantity}). It cannot be split evenly across any intermediate number of
-                  sub-pallets or destinations without breaking boxes.
+                  This quantity is prime with d({analysis.quantity}) = 2 divisors (1 and{' '}
+                  {analysis.quantity}). It cannot be split evenly across intermediate destinations without breaking cartons or adjusting the batch size.
                 </span>
               </div>
             </div>
@@ -394,37 +408,59 @@ export function Tab1BatchOptimizer({
               onClick={handleApplyUpgrade}
               className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600"
             >
-              Upgrade to {analysis.nearestHCNUpgrade.target.value} (+{analysis.nearestHCNUpgrade.delta})
+              Test HCN {analysis.nearestHCNUpgrade.target.value} (+{analysis.nearestHCNUpgrade.delta})
               <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
       </section>
 
+      {/* Shared Carton Catalogue Editor */}
+      <CartonCatalogueEditor
+        catalogue={catalogue}
+        onCatalogueChange={onCatalogueChange}
+        itemUnitWeightKg={itemUnitWeightKg}
+        onItemUnitWeightChange={onItemUnitWeightChange}
+        effectiveCatalogue={effectiveCatalogue}
+        excludedCartons={excludedCartons}
+      />
+
+      {/* Infeasibility Banner */}
+      {(!recommendedPlan.feasible || !baselinePlan.feasible) && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <strong className="font-semibold">Catalogue Constraint Notice:</strong>{' '}
+          {!recommendedPlan.feasible
+            ? recommendedPlan.infeasibleReason
+            : baselinePlan.infeasibleReason}
+        </div>
+      )}
+
       {/* 4 KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {/* Card 1: Batch Health Score */}
+        {/* Card 1: Divisibility Score */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Batch Health Score
+              Divisibility Score (0–100)
               <InfoTooltip
-                title="Batch Health Score (0–100)"
-                description="Measures how divisible your order quantity N is compared to the theoretical maximum divisor count d_max(N) of the best Ramanujan Highly Composite Number up to N."
+                title="Divisibility Score (0–100)"
+                description="Compares d(N) against d_max(N) of the best Highly Composite Number ≤ N. This measures numerical sub-splitting flexibility, not physical carton strength or packing fit."
               />
             </span>
-            <span className={`text-xs font-semibold ${healthColorClass}`}>{analysis.healthLabel}</span>
+            <span className={`text-xs font-semibold ${scoreColorClass}`}>
+              {analysis.divisibilityLabel}
+            </span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className={`font-display text-3xl font-bold tabular-nums ${healthColorClass}`}>
-              {analysis.healthScore}
+            <span className={`font-display text-3xl font-bold tabular-nums ${scoreColorClass}`}>
+              {analysis.divisibilityScore}
             </span>
             <span className="text-sm font-medium text-slate-400 dark:text-slate-500">/ 100</span>
           </div>
           <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
             <div
-              className={`h-full transition-all duration-200 ${healthBarClass}`}
-              style={{ width: `${analysis.healthScore}%` }}
+              className={`h-full transition-all duration-200 ${scoreBarClass}`}
+              style={{ width: `${analysis.divisibilityScore}%` }}
             />
           </div>
           <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
@@ -443,7 +479,7 @@ export function Tab1BatchOptimizer({
               Prime Factorization &amp; d(N)
               <InfoTooltip
                 title="Divisor Counting Function d(N)"
-                description="If N = p₁^a × p₂^b × ..., then d(N) = (a+1)(b+1)... gives the exact number of equal group sizes N can split into without opening boxes."
+                description="If N = p₁^a × p₂^b × ..., then d(N) = (a+1)(b+1)... gives the exact count of equal sub-groups N can divide into."
               />
             </span>
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -472,10 +508,10 @@ export function Tab1BatchOptimizer({
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Nearest HCN Upgrade
+              Nearest HCN Target
               <InfoTooltip
-                title="HCN Batch Upgrade"
-                description="Adding a small delta of units elevates your batch to the next Highly Composite Number, unlocking maximum equal-split flexibility across depots."
+                title="Nearest Higher HCN"
+                description="Shows the next Highly Composite Number above N. Adjusting an order size up to an HCN maximizes its divisibility score, if business rules allow changing order quantities."
               />
             </span>
             <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
@@ -491,7 +527,7 @@ export function Tab1BatchOptimizer({
             </span>
           </div>
           <p className="mt-1.5 font-mono text-xs text-slate-500 dark:text-slate-400">
-            {analysis.nearestHCNUpgrade.target.formula} · Health 100/100
+            {analysis.nearestHCNUpgrade.target.formula} · Divisibility 100/100
           </p>
           <button
             type="button"
@@ -499,66 +535,241 @@ export function Tab1BatchOptimizer({
             className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Apply Upgrade (+{analysis.nearestHCNUpgrade.delta})
+            Test {analysis.nearestHCNUpgrade.target.value} (+{analysis.nearestHCNUpgrade.delta})
           </button>
         </div>
 
-        {/* Card 4: Optimal Box Count vs Base-10 */}
+        {/* Card 4: Fair Comparison Summary */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Optimal Box Count vs. Base-10
+              Recommended vs. Baseline
               <InfoTooltip
-                title="Dynamic Programming Partition"
-                description="Minimum number of standardized HCN cartons [1, 2, 4, 6, 12, 24, 36, 48, 60, 120, 180, 240, 360] vs. standard Base-10 cartons [1, 10, 25, 50, 100]."
+                title="Fair Same-Catalogue Comparison"
+                description="Both Greedy Baseline and Recommended DP select strictly from the same enabled Shared Carton Catalogue above."
               />
             </span>
             <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-              {savings.boxesSaved >= 0
-                ? `${savings.boxesSaved} fewer (${savings.boxReductionPercent}%)`
-                : `${Math.abs(savings.boxesSaved)} more`}
+              {!recommendedPlan.feasible || !baselinePlan.feasible
+                ? 'Partial / Infeasible'
+                : comparison.boxesDelta > 0
+                  ? `${comparison.boxesDelta} fewer (${comparison.boxReductionPercent}%)`
+                  : comparison.boxesDelta === 0
+                    ? 'Tied count'
+                    : `${Math.abs(comparison.boxesDelta)} more`}
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-2.5">
             <span className="font-display text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
-              {hcnPlan.totalBoxes}
+              {recommendedPlan.feasible ? recommendedPlan.totalBoxes : '—'}
             </span>
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              HCN boxes vs.{' '}
+              DP cartons vs.{' '}
               <strong className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                {base10Plan.totalBoxes}
+                {baselinePlan.feasible ? baselinePlan.totalBoxes : '—'}
               </strong>{' '}
-              Base-10
+              Greedy
             </span>
           </div>
           <div className="mt-2.5 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-            <div className="flex justify-between">
-              <span>HCN Plan</span>
-              <span className="font-mono font-medium text-slate-900 dark:text-white">
-                {formatBoxSummary(hcnPlan)}
+            <div className="flex justify-between gap-2">
+              <span>DP Plan</span>
+              <span className="truncate font-mono font-medium text-slate-900 dark:text-white">
+                {formatBoxSummary(recommendedPlan)}
               </span>
             </div>
             <div className="flex justify-between text-slate-500 dark:text-slate-400">
-              <span>Avg Flex / Void</span>
+              <span>Unused / Avg Flex</span>
               <span className="font-mono tabular-nums">
-                {hcnPlan.avgDivisorFlexibility} div · {hcnPlan.voidPercent}% void
+                {recommendedPlan.slackUnits}u ({recommendedPlan.voidPercent}%) · {recommendedPlan.avgDivisorFlexibility} div
               </span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Main Split: Visual Packing Grid + Split-Flexibility Inspector */}
+      {/* Transparent Side-by-Side Comparison & Objective Explanation */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-center dark:border-slate-800">
+          <div>
+            <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-slate-900 dark:text-white">
+              <Scale className="h-4 w-4 text-indigo-600 dark:text-cyan-400" />
+              Transparent Plan Comparison (Same Shared Carton Catalogue)
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              <strong>Optimization Objective:</strong>{' '}
+              {mode === 'exact'
+                ? 'Exact mode packs N units with zero leftover capacity using the fewest cartons, breaking ties by highest average carton divisor flexibility.'
+                : `Smart Slack mode searches capacities from ${analysis.quantity} up to +${slackPercent}% to minimize total cartons first, then avoid tiny (<6u) cartons, then minimize unused capacity, then maximize divisor flexibility.`}
+            </p>
+          </div>
+          {itemUnitWeightKg !== null && (
+            <div className="rounded-lg border border-cyan-200 bg-cyan-50/70 px-3 py-1.5 text-xs font-medium text-cyan-800 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-300">
+              Weight limit active: {itemUnitWeightKg} kg/unit
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+              <tr>
+                <th className="px-4 py-3">Metric</th>
+                <th className="px-4 py-3">{baselinePlan.strategyLabel}</th>
+                <th className="px-4 py-3 text-indigo-700 dark:text-cyan-400">
+                  {recommendedPlan.strategyLabel}
+                </th>
+                <th className="px-4 py-3 text-right">Difference</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+              <tr>
+                <td className="px-4 py-2.5 font-semibold text-slate-700 dark:text-slate-300">
+                  Carton Types &amp; Counts
+                </td>
+                <td className="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">
+                  {baselinePlan.feasible
+                    ? baselinePlan.boxCounts
+                        .map((b) => `${b.count}× ${b.cartonName} (${b.effectiveCapacity}u)`)
+                        .join(', ')
+                    : 'Not feasible'}
+                </td>
+                <td className="px-4 py-2.5 font-mono font-semibold text-slate-900 dark:text-white">
+                  {recommendedPlan.feasible
+                    ? recommendedPlan.boxCounts
+                        .map((b) => `${b.count}× ${b.cartonName} (${b.effectiveCapacity}u)`)
+                        .join(', ')
+                    : 'Not feasible'}
+                </td>
+                <td className="px-4 py-2.5 text-right text-slate-500 dark:text-slate-400">
+                  Same catalogue
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-semibold text-slate-700 dark:text-slate-300">
+                  Total Cartons
+                </td>
+                <td className="px-4 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {baselinePlan.feasible ? baselinePlan.totalBoxes : '—'}
+                </td>
+                <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {recommendedPlan.feasible ? recommendedPlan.totalBoxes : '—'}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {baselinePlan.feasible && recommendedPlan.feasible
+                    ? comparison.boxesDelta > 0
+                      ? `-${comparison.boxesDelta} cartons (${comparison.boxReductionPercent}%)`
+                      : comparison.boxesDelta === 0
+                        ? '0'
+                        : `+${Math.abs(comparison.boxesDelta)}`
+                    : '—'}
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-semibold text-slate-700 dark:text-slate-300">
+                  Unused Unit Capacity (Slack)
+                </td>
+                <td className="px-4 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {baselinePlan.feasible
+                    ? `${baselinePlan.slackUnits} units (${baselinePlan.voidPercent}%)`
+                    : '—'}
+                </td>
+                <td className="px-4 py-2.5 font-mono tabular-nums text-slate-900 dark:text-white">
+                  {recommendedPlan.feasible
+                    ? `${recommendedPlan.slackUnits} units (${recommendedPlan.voidPercent}%)`
+                    : '—'}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                  {baselinePlan.feasible && recommendedPlan.feasible
+                    ? `${comparison.unusedCapacityDelta >= 0 ? '+' : ''}${comparison.unusedCapacityDelta}u`
+                    : '—'}
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-semibold text-slate-700 dark:text-slate-300">
+                  Avg Divisor Splits / Carton
+                </td>
+                <td className="px-4 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {baselinePlan.feasible ? `${baselinePlan.avgDivisorFlexibility} divisors` : '—'}
+                </td>
+                <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-cyan-700 dark:text-cyan-400">
+                  {recommendedPlan.feasible
+                    ? `${recommendedPlan.avgDivisorFlexibility} divisors`
+                    : '—'}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-cyan-700 dark:text-cyan-400">
+                  {baselinePlan.feasible && recommendedPlan.feasible
+                    ? `${comparison.flexibilityDelta >= 0 ? '+' : ''}${comparison.flexibilityDelta}`
+                    : '—'}
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-semibold text-slate-700 dark:text-slate-300">
+                  Estimated Carton Cost
+                </td>
+                <td className="px-4 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {!baselinePlan.feasible
+                    ? '—'
+                    : baselinePlan.estimatedCostUsd !== null
+                      ? `$${baselinePlan.estimatedCostUsd.toFixed(2)}`
+                      : `Missing cost (${baselinePlan.missingCostCartons.join(', ')})`}
+                </td>
+                <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {!recommendedPlan.feasible
+                    ? '—'
+                    : recommendedPlan.estimatedCostUsd !== null
+                      ? `$${recommendedPlan.estimatedCostUsd.toFixed(2)}`
+                      : `Missing cost (${recommendedPlan.missingCostCartons.join(', ')})`}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {comparison.costDeltaUsd !== null
+                    ? comparison.costDeltaUsd >= 0
+                      ? `-$${comparison.costDeltaUsd.toFixed(2)}`
+                      : `+$${Math.abs(comparison.costDeltaUsd).toFixed(2)}`
+                    : 'Cannot calculate'}
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-semibold text-slate-700 dark:text-slate-300">
+                  Estimated Carton Material
+                </td>
+                <td className="px-4 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {!baselinePlan.feasible
+                    ? '—'
+                    : baselinePlan.estimatedMaterialKg !== null
+                      ? `${baselinePlan.estimatedMaterialKg.toFixed(2)} kg`
+                      : `Missing weight (${baselinePlan.missingMaterialCartons.join(', ')})`}
+                </td>
+                <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {!recommendedPlan.feasible
+                    ? '—'
+                    : recommendedPlan.estimatedMaterialKg !== null
+                      ? `${recommendedPlan.estimatedMaterialKg.toFixed(2)} kg`
+                      : `Missing weight (${recommendedPlan.missingMaterialCartons.join(', ')})`}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {comparison.materialDeltaKg !== null
+                    ? comparison.materialDeltaKg >= 0
+                      ? `-${comparison.materialDeltaKg.toFixed(2)} kg`
+                      : `+${Math.abs(comparison.materialDeltaKg).toFixed(2)} kg`
+                    : 'Cannot calculate'}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Main Split: Theoretical Factor-Grid Preview + Split-Flexibility Inspector */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: 2D / 3D Visual Packing Grid */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center dark:border-slate-800">
             <div>
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                Physical Carton Layout &amp; Factor Geometry
+                Theoretical Factor-Grid &amp; Grouping Preview
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Click any carton to inspect zero-repack equal splits, 2D tray footprints, and 3D cuboid dimensions.
+                Click any carton from the Recommended DP plan to inspect equal sub-splits and theoretical factor arrangements.
               </p>
             </div>
             <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
@@ -584,44 +795,50 @@ export function Tab1BatchOptimizer({
                 }`}
               >
                 <Box className="h-3.5 w-3.5" />
-                3D Cuboid Geometry
+                3D Unit Cuboid
               </button>
             </div>
           </div>
 
-          {/* Legend */}
-          <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-blue-600 dark:bg-blue-500" />
-              Filled Units ({hcnPlan.requestedQty.toLocaleString()})
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs border border-amber-400 bg-amber-200/70 dark:border-amber-600 dark:bg-amber-900/40" />
-              Smart Slack Slots ({hcnPlan.slackUnits.toLocaleString()})
-            </span>
-            <span className="ml-auto font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-              Total Capacity: {hcnPlan.totalCapacity.toLocaleString()} units
+          {/* Scope Limitation Notice */}
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span>
+              <strong>Scope limitation:</strong> 2D (r × c) and 3D (L × W × H) grids display theoretical unit-count factorizations assuming uniform unit cubes. Physical carton dimensions, item orientation, and 3D bin-packing fit are outside scope and are not verified here.
             </span>
           </div>
 
-          {/* Grid of Cartons */}
+          <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-xs bg-blue-600 dark:bg-blue-500" />
+              Filled Units ({recommendedPlan.requestedQty.toLocaleString()})
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-xs border border-amber-400 bg-amber-200/70 dark:border-amber-600 dark:bg-amber-900/40" />
+              Unused Capacity ({recommendedPlan.slackUnits.toLocaleString()})
+            </span>
+            <span className="ml-auto font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+              Total Capacity: {recommendedPlan.totalCapacity.toLocaleString()} units
+            </span>
+          </div>
+
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
             {displayBoxes.map(({ box, repeatCount }) => {
               const isSelected = selectedBox?.id === box.id;
               const { rows, cols } = box.optimal2D;
-              const useCompactMatrix = box.capacity > 60;
-              // Scale compact representation to max 60 visual blocks while preserving exact ratio
-              const visualTotal = useCompactMatrix ? 60 : box.capacity;
+              const cap = box.effectiveCapacity;
+              const useCompactMatrix = cap > 60;
+              const visualTotal = useCompactMatrix ? 60 : cap;
               const visualCols = useCompactMatrix ? 10 : cols;
               const visualFilled = useCompactMatrix
-                ? Math.round((box.filled / box.capacity) * visualTotal)
+                ? Math.round((box.filled / cap) * visualTotal)
                 : box.filled;
 
               const activeSplit =
-                isSelected && activeSplitGroup && box.capacity % activeSplitGroup === 0
+                isSelected && activeSplitGroup && cap % activeSplitGroup === 0
                   ? activeSplitGroup
                   : null;
-              const splitChunkSize = activeSplit ? box.capacity / activeSplit : 0;
+              const splitChunkSize = activeSplit ? cap / activeSplit : 0;
 
               return (
                 <button
@@ -629,7 +846,7 @@ export function Tab1BatchOptimizer({
                   type="button"
                   onClick={() => {
                     setSelectedBoxId(box.id);
-                    if (activeSplitGroup && box.capacity % activeSplitGroup !== 0) {
+                    if (activeSplitGroup && cap % activeSplitGroup !== 0) {
                       setActiveSplitGroup(null);
                     }
                   }}
@@ -640,29 +857,37 @@ export function Tab1BatchOptimizer({
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-display text-base font-bold text-slate-900 dark:text-white">
-                        {box.capacity}-Unit HCN Box
+                        {box.cartonName}
                       </span>
                       {repeatCount > 1 && (
                         <span className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
-                          ×{repeatCount} identical
+                          ×{repeatCount}
                         </span>
                       )}
                     </div>
                     <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                      {box.filled}/{box.capacity} filled
+                      {box.filled}/{cap}u
                     </span>
                   </div>
 
-                  <div className="mt-1 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span>
                       {geometryView === '2d'
-                        ? `${rows} × ${cols} tray (P = ${box.optimal2D.perimeter})`
-                        : `${box.optimal3D.length} × ${box.optimal3D.width} × ${box.optimal3D.height} (SA = ${box.optimal3D.surfaceArea})`}
+                        ? `${rows} × ${cols} unit grid`
+                        : `${box.optimal3D.length} × ${box.optimal3D.width} × ${box.optimal3D.height} unit cuboid`}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>d({box.capacity}) = {box.divisorCount}</span>
+                    <span>d({cap}) = {box.divisorCount}</span>
+                    {box.weightCapped && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-medium text-amber-600 dark:text-amber-400">
+                          Capped from {box.declaredCapacity}u
+                        </span>
+                      </>
+                    )}
                   </div>
 
                   {geometryView === '2d' ? (
@@ -694,7 +919,7 @@ export function Tab1BatchOptimizer({
                       </div>
                       {useCompactMatrix && (
                         <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                          Scaled preview (1 cell = {box.capacity / 60} units) · Optimal grid is {rows} × {cols}
+                          Scaled preview (60 cells representing {cap} units) · Theoretical grid {rows} × {cols}
                         </p>
                       )}
                     </div>
@@ -704,25 +929,25 @@ export function Tab1BatchOptimizer({
                         length={box.optimal3D.length}
                         width={box.optimal3D.width}
                         height={box.optimal3D.height}
-                        fillRatio={box.filled / box.capacity}
+                        fillRatio={box.filled / cap}
                       />
                       <div className="space-y-1.5 text-xs">
                         <div>
-                          <span className="text-slate-500 dark:text-slate-400">Optimal 3D</span>
+                          <span className="text-slate-500 dark:text-slate-400">Unit Factors</span>
                           <div className="font-mono font-semibold text-slate-900 dark:text-white">
                             {box.optimal3D.length} × {box.optimal3D.width} × {box.optimal3D.height}
                           </div>
                         </div>
                         <div>
-                          <span className="text-slate-500 dark:text-slate-400">Surface Area</span>
+                          <span className="text-slate-500 dark:text-slate-400">Theoretical SA</span>
                           <div className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                             {box.optimal3D.surfaceArea} sq units
                           </div>
                         </div>
                         <div>
-                          <span className="text-slate-500 dark:text-slate-400">Fill Ratio</span>
+                          <span className="text-slate-500 dark:text-slate-400">Unit Fill</span>
                           <div className="font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">
-                            {Math.round((box.filled / box.capacity) * 100)}%
+                            {Math.round((box.filled / cap) * 100)}%
                           </div>
                         </div>
                       </div>
@@ -744,10 +969,10 @@ export function Tab1BatchOptimizer({
                     Split-Flexibility Inspector
                   </span>
                   <h3 className="mt-0.5 font-display text-xl font-bold text-slate-900 dark:text-white">
-                    {selectedBox.capacity}-Unit Carton
+                    {selectedBox.cartonName} ({selectedBox.effectiveCapacity}u)
                   </h3>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    {selectedBox.filled} filled · {selectedBox.slack} slack · {selectedBox.divisorCount} zero-repack splits
+                    {selectedBox.filled} filled · {selectedBox.slack} unused · {selectedBox.divisorCount} equal splits
                   </p>
                 </div>
                 {activeSplitGroup && (
@@ -762,12 +987,11 @@ export function Tab1BatchOptimizer({
                 )}
               </div>
 
-              {/* Zero-Repack Equal Splits */}
               <div>
                 <div className="mb-2 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
                     <Layers className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                    Zero-Repack Equal Splits
+                    Equal Sub-Group Splits (Divisors)
                   </span>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
                     Click to preview
@@ -775,7 +999,7 @@ export function Tab1BatchOptimizer({
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {selectedBox.divisors.map((div) => {
-                    const unitsEach = selectedBox.capacity / div;
+                    const unitsEach = selectedBox.effectiveCapacity / div;
                     const isActive = activeSplitGroup === div;
                     return (
                       <button
@@ -802,10 +1026,9 @@ export function Tab1BatchOptimizer({
                 </div>
               </div>
 
-              {/* Optimal 2D Factor Pairs */}
               <div>
                 <span className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  2D Tray Footprints (r × c)
+                  Theoretical 2D Unit Grids (r × c)
                 </span>
                 <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
                   <table className="w-full text-left text-xs">
@@ -851,16 +1074,15 @@ export function Tab1BatchOptimizer({
                 </div>
               </div>
 
-              {/* Optimal 3D Factor Triples */}
               <div>
                 <span className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  3D Cuboid Dimensions (L × W × H)
+                  Theoretical 3D Unit Cuboids (L × W × H)
                 </span>
                 <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                       <tr>
-                        <th className="px-3 py-2 font-semibold">Dimensions</th>
+                        <th className="px-3 py-2 font-semibold">Unit Triples</th>
                         <th className="px-3 py-2 text-right font-semibold">Surface Area</th>
                         <th className="px-3 py-2 text-right font-semibold">Rank</th>
                       </tr>
@@ -880,7 +1102,7 @@ export function Tab1BatchOptimizer({
                           <td className="px-3 py-1.5 text-right text-slate-500 dark:text-slate-400">
                             {idx === 0 ? (
                               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                Optimal Cube
+                                Min SA
                               </span>
                             ) : (
                               `#${idx + 1}`
@@ -895,7 +1117,7 @@ export function Tab1BatchOptimizer({
             </div>
           ) : (
             <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-              Select a carton from the grid to inspect its divisors and dimensions.
+              No cartons selected. Adjust your order or Shared Carton Catalogue constraints.
             </div>
           )}
         </aside>
